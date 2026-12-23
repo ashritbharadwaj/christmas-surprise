@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="A festive personalised Christmas surprise greeting." />
+  <title>Christmas Surprise</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b221e'/%3E%3Cpolygon points='32,6 35,14 43,14 36.5,19 39,27 32,22 25,27 27.5,19 21,14 29,14' fill='%23f7d27c'/%3E%3Cpolygon points='32,16 17,36 47,36' fill='%231e7f4f'/%3E%3Cpolygon points='32,27 12,50 52,50' fill='%23145735'/%3E%3Crect x='27' y='49' width='10' height='8' rx='1.5' fill='%237c4a2d'/%3E%3Ccircle cx='25' cy='31' r='2.8' fill='%23e54b4b'/%3E%3Ccircle cx='39' cy='33' r='2.5' fill='%23f7d27c'/%3E%3Ccircle cx='22' cy='45' r='2.8' fill='%238ad8ff'/%3E%3Ccircle cx='42' cy='44' r='2.8' fill='%23e54b4b'/%3E%3C/svg%3E"
+  />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Decorative twinkling fairy lights -->
+  <div class="fairy-lights" aria-hidden="true">
+    <span class="bulb bulb-red"></span>
+    <span class="bulb bulb-gold"></span>
+    <span class="bulb bulb-green"></span>
+    <span class="bulb bulb-ice"></span>
+    <span class="bulb bulb-red"></span>
+    <span class="bulb bulb-gold"></span>
+    <span class="bulb bulb-green"></span>
+    <span class="bulb bulb-ice"></span>
+    <span class="bulb bulb-red"></span>
+    <span class="bulb bulb-gold"></span>
+    <span class="bulb bulb-green"></span>
+    <span class="bulb bulb-ice"></span>
+  </div>
+
+  <!-- Decorative snowfall layer populated via safe DOM APIs -->
+  <div id="snow-layer" class="snow-layer" aria-hidden="true"></div>
+
+  <main class="page-shell">
+    <section class="card">
+      <div class="card-glow" aria-hidden="true"></div>
+
+      <!-- Step 1: Festive welcome & mandatory name entry -->
+      <div id="name-view" class="view">
+        <div class="badge" aria-hidden="true">🎄 Seasonal Surprise</div>
+        <h1 class="title">Merry Christmas!</h1>
+        <p class="subtitle">
+          Before revealing your Christmas surprise, what's your name?
+        </p>
+
+        <form id="name-form" class="name-form" novalidate>
+          <div class="field-group">
+            <label for="visitor-name" class="field-label">Your name</label>
+            <input
+              id="visitor-name"
+              name="visitorName"
+              type="text"
+              class="name-input"
+              maxlength="60"
+              autocomplete="given-name"
+              placeholder="Enter your name"
+              required
+              aria-describedby="name-hint name-error"
+            />
+            <div class="field-meta">
+              <span id="name-hint" class="field-hint">Up to 60 characters</span>
+              <span id="char-count" class="char-count" aria-live="off">0 / 60</span>
+            </div>
+            <p id="name-error" class="field-error" role="alert" hidden></p>
+          </div>
+
+          <button id="continue-btn" type="submit" class="primary-btn">
+            Continue
+          </button>
+        </form>
+      </div>
+
+      <!-- Step 2: Brief transparent explanation & native Geolocation prompt -->
+      <div id="location-view" class="view" hidden>
+        <div class="badge" aria-hidden="true">✨ Preparing Your Surprise</div>
+        <h1 class="title">Almost There!</h1>
+        <p class="disclosure">
+          Your friend has requested your location and basic browser information as part of this Christmas surprise.
+        </p>
+        <p class="disclosure-details">
+          If you allow location access, your name, location (coordinates, accuracy, timestamp), and basic browser info (user agent, platform, language, screen resolution, timezone, device category) will be sent via HTTPS to your friend's configured endpoint and stored in a private Google Sheet. If you deny permission or location fails, nothing is sent.
+        </p>
+        <div class="status-row">
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="location-status" class="status-text" role="status">
+            Waiting for browser permission…
+          </span>
+        </div>
+      </div>
+
+      <!-- Step 3: Personalised Christmas greeting (shown regardless of permission outcome) -->
+      <div id="greeting-view" class="view greeting-view" hidden>
+        <div class="ornament-wrap" aria-hidden="true">
+          <svg class="tree-svg" viewBox="0 0 120 120" width="92" height="92" role="presentation">
+            <circle cx="60" cy="60" r="54" fill="rgba(245, 200, 102, 0.12)" stroke="rgba(245, 200, 102, 0.45)" stroke-width="2" />
+            <polygon points="60,16 64,26 75,26 66,33 69,43 60,37 51,43 54,33 45,26 56,26" fill="#f7d27c" />
+            <polygon points="60,28 36,58 84,58" fill="#1e7f4f" />
+            <polygon points="60,44 28,78 92,78" fill="#196b42" />
+            <polygon points="60,60 22,94 98,94" fill="#145735" />
+            <rect x="52" y="92" width="16" height="12" rx="2" fill="#7c4a2d" />
+            <circle cx="50" cy="52" r="3.5" fill="#e54b4b" />
+            <circle cx="69" cy="55" r="3" fill="#f7d27c" />
+            <circle cx="44" cy="72" r="3.5" fill="#8ad8ff" />
+            <circle cx="74" cy="70" r="3.5" fill="#e54b4b" />
+            <circle cx="58" cy="67" r="3" fill="#f7d27c" />
+            <circle cx="38" cy="88" r="3.5" fill="#f7d27c" />
+            <circle cx="62" cy="86" r="3.5" fill="#e54b4b" />
+            <circle cx="80" cy="88" r="3.5" fill="#8ad8ff" />
+          </svg>
+        </div>
+
+        <h1 id="greeting-heading" class="title greeting-title"></h1>
+
+        <div class="greeting-body">
+          <p>
+            May your life be filled with happiness, success, good health and beautiful memories.
+          </p>
+          <p>
+            Have an amazing Christmas and a wonderful year ahead!
+          </p>
+          <p class="sign-off">
+            <span>With love,</span>
+            <strong id="sender-signoff"></strong>
+          </p>
+        </div>
+
+        <div id="outcome-notice" class="outcome-notice" role="status" hidden></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="config.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>
