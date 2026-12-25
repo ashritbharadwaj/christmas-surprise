@@ -540,6 +540,7 @@
     }
 
     showView("greeting");
+    elements.greetingView.querySelector("video").play().catch(() => {});
   }
 
   function setRetrySteps(items) {
