@@ -374,6 +374,74 @@ body {
   border: 1px solid rgba(247, 210, 124, 0.22);
 }
 
+.status-row[hidden] {
+  display: none;
+}
+
+.retry-panel {
+  margin-top: 4px;
+  text-align: left;
+}
+
+.retry-panel[hidden] {
+  display: none;
+}
+
+.retry-message {
+  margin: 0 0 14px;
+  padding: 13px 15px;
+  border-radius: var(--radius-md);
+  font-size: 0.96rem;
+  line-height: 1.55;
+  color: #fff3dd;
+  background: rgba(214, 69, 69, 0.14);
+  border: 1px solid rgba(242, 118, 118, 0.42);
+}
+
+.retry-steps {
+  margin: 0 0 18px;
+  padding: 13px 15px;
+  border-radius: var(--radius-md);
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--text-muted);
+  background: rgba(255, 248, 238, 0.05);
+  border: 1px solid rgba(247, 210, 124, 0.2);
+}
+
+.retry-steps strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--gold);
+  font-size: 0.88rem;
+}
+
+.retry-steps p {
+  margin: 0 0 10px;
+}
+
+.retry-steps p:last-child {
+  margin-bottom: 0;
+}
+
+.retry-list {
+  margin: -4px 0 12px;
+  padding-left: 18px;
+  color: var(--text-muted);
+}
+
+.retry-list li {
+  margin-bottom: 4px;
+}
+
+.retry-list li:last-child {
+  margin-bottom: 0;
+}
+
+.retry-btn {
+  margin-top: 2px;
+}
+
 .spinner {
   width: 18px;
   height: 18px;

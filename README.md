@@ -18,15 +18,17 @@ A lightweight, GitHub Pages-compatible festive web app built with pure HTML, CSS
    - Trims leading/trailing whitespace, rejects empty values, enforces a configurable maximum length (default `60`), and preserves special characters safely.
    - Prevents duplicate submissions by locking state and disabling the form on first valid submit.
 2. **Transparent Disclosure & Native Prompt**
-   - Explains clearly what is requested, what fields are collected (name, location, basic browser details), that consented records are sent via HTTPS to the friend's configured endpoint and stored in a private Google Sheet, and that nothing is sent if denied or if location fails.
-   - Immediately calls `navigator.geolocation.getCurrentPosition()` inside the submit handler so the browser shows its native permission prompt (no custom checkbox, no bypasses, no repeat prompts).
-3. **Outcome Handling**
-   - **Granted:** Collects only the disclosed location and browser fields, associates them with `visitorName`, and sends one simple HTTPS `POST` (`Content-Type: text/plain;charset=UTF-8`, `mode: "no-cors"`) if `receivingEndpoint` is configured.
-   - **Denied / Timeout / Unavailable / Unsupported:** Does **not** fabricate coordinates, does **not** re-prompt, does **not** fall back to hidden tracking, and transmits **zero** data.
+   - Explains clearly what is requested, what fields are collected (name, basic browser details, location status, and location fields if access succeeds), that records are sent via HTTPS to the friend's configured endpoint and stored in a private Google Sheet, and that location fields are left blank if permission is denied or acquisition fails.
+   - Immediately calls `navigator.geolocation.watchPosition()` inside the submit handler so the browser shows its native permission prompt (no custom checkbox, no bypasses). It collects valid updates for up to 20 seconds, keeps the reading with the lowest `coords.accuracy`, stops early when accuracy is 100 m or better, and always calls `clearWatch()` on completion, error, or page exit.
+3. **Location-Gated Outcome Handling & Retries**
+   - A unique in-memory `submissionId` (UUID v4 via `crypto.randomUUID()` when available) is generated once per visitor session so retries **update the same Google Sheets row** instead of creating duplicates.
+   - **Valid location obtained (`success`):** Sends one simple HTTPS `POST` (`Content-Type: text/plain;charset=UTF-8`, `mode: "no-cors"`) with `submissionId`, `locationStatus: "success"`, valid unrounded coordinates/accuracy/timestamp, and device info, then unlocks the personalised greeting.
+   - **Permission denied (`permission_denied`):** Keeps the greeting hidden, sends a record with `locationStatus: "permission_denied"` and blank location fields (same `submissionId`), shows site-settings instructions and a **Retry** button.
+   - **Position unavailable / timeout (`position_unavailable` / `timeout`):** Keeps the greeting hidden, sends a record with the failure status and blank location fields (same `submissionId`), shows helpful Android and iOS Location Services guidance (phrased as a possibility, not a definitive diagnosis), and provides a **Retry** button.
    - **Endpoint Empty:** Sends **zero** network requests (and logs locally only if `debugMockMode: true`).
-   - **Endpoint Unreachable / Error:** Handled gracefully without exposing sensitive details or breaking the greeting.
+   - **Endpoint Unreachable / Error:** Handled gracefully without exposing sensitive details; greeting still unlocks after valid location acquisition.
 4. **Personalised Christmas Greeting**
-   - Always displays the animated personalised greeting populated via `textContent` (never `innerHTML`), regardless of location or submission outcome.
+   - Unlocked **only** after a valid location reading is obtained and the submission attempt is initiated, populated via `textContent` (never `innerHTML`). Outcome messages are logged via `console.log`.
 
 ## Frontend Configuration
 
@@ -51,15 +53,17 @@ window.CHRISTMAS_SURPRISE_CONFIG = Object.freeze({
 
 ### Geolocation Timeout & Accuracy Tradeoff
 
-`getCurrentPosition()` uses `enableHighAccuracy: true`, `timeout: 20000` (20 seconds), and `maximumAge: 0`. Requesting high accuracy prioritizes GPS/precise positioning over fast cached Wi-Fi/cell estimates, which can take longer on mobile cold starts or indoors and uses slightly more battery. A 20-second timeout balances giving real mobile devices time to acquire a fix without leaving visitors waiting indefinitely; regardless of outcome, the personalised greeting is always shown.
+`watchPosition()` uses `enableHighAccuracy: true`, `timeout: 20000` (20 seconds), and `maximumAge: 0`, keeping the reading with the smallest `coords.accuracy` and stopping early once accuracy reaches `100` metres or better. Requesting high accuracy prioritizes GPS/precise positioning over fast cached Wi-Fi/cell estimates, which can take longer on mobile cold starts or indoors and uses slightly more battery. A 20-second acquisition window balances giving real mobile devices time to refine accuracy without leaving visitors waiting indefinitely. A valid location reading is required to unlock the personalised greeting.
 
 ## JSON Payload Schema
 
-Only constructed and sent when the visitor **grants** location permission:
+Constructed with a session-unique `submissionId` so retries update the same row in Google Sheets:
 
 ```json
 {
+  "submissionId": "11111111-2222-4333-8444-555555555555",
   "visitorName": "Rahul",
+  "locationStatus": "success",
   "location": {
     "latitude": 12.9716,
     "longitude": 77.5946,
@@ -78,7 +82,9 @@ Only constructed and sent when the visitor **grants** location permission:
 }
 ```
 
-> These values are illustrative. If a browser supplies an invalid/non-finite fix timestamp, `location.timestamp` is sent as `null`.
+When location acquisition fails, `locationStatus` is one of `"permission_denied"`, `"position_unavailable"`, `"timeout"`, or `"unknown_error"`, and all four fields inside `location` are `null` (stored as blank cells in Google Sheets).
+
+> These values are illustrative. If a browser supplies an invalid/non-finite fix timestamp on a successful reading, `location.timestamp` is sent as `null`.
 
 ## Stage B1: Google Sheets Setup
 
@@ -86,19 +92,25 @@ Only constructed and sent when the visitor **grants** location permission:
 2. Keep sharing strictly set to **Restricted** (only your account — **never** set to "Anyone with the link").
 3. Copy the Spreadsheet ID from the sheet URL:
    `https://docs.google.com/spreadsheets/d/<SPREADSHEET_ID>/edit`
-4. The script writes to a tab named `Submissions` (auto-created with a bold header row on the first valid submission) with these 12 columns:
-   1. Server Received Timestamp
-   2. Visitor Name
-   3. Latitude
-   4. Longitude
-   5. Location Accuracy (m)
-   6. Client Location Timestamp
-   7. User Agent
-   8. Platform
-   9. Language
-   10. Screen Resolution
-   11. Timezone
-   12. Device Category
+4. The script writes to a tab named `Submissions` (auto-created with a bold header row on the first valid submission) with these 14 columns:
+   1. Submission ID
+   2. Server Received Timestamp
+   3. Visitor Name
+   4. Location Status
+   5. Latitude
+   6. Longitude
+   7. Location Accuracy (m)
+   8. Client Location Timestamp
+   9. User Agent
+   10. Platform
+   11. Language
+   12. Screen Resolution
+   13. Timezone
+   14. Device Category
+
+   > **Upgrading from the earlier 12-column sheet:** Archive or rename the old `Submissions` tab before redeploying so the new `Submissions` tab starts with the 14-column header row.
+
+   Retries carrying the same `Submission ID` update the existing row instead of appending a duplicate. Once a row reaches `locationStatus = "success"`, a late failure for the same `Submission ID` is ignored (`preserved_success`).
 
 ## Stage B1: Google Apps Script Setup
 
@@ -133,7 +145,7 @@ Google Apps Script Web Apps do not allow custom CORS headers on preflight `OPTIO
 
 Tradeoffs to understand:
 - **Opaque response:** In `no-cors` mode, the browser returns an opaque response (`response.type === "opaque"`, `status === 0`, `ok === false`). Frontend JavaScript **cannot** read the HTTP status code or JSON body (`{ ok: true/false, code }`).
-- **Submission attempt vs. confirmed storage:** When `fetch()` resolves with an opaque response, it only confirms the browser attempted to transmit the request — **not** that Apps Script accepted, validated, or saved the row. That is why the UI shows a neutral notice stating storage cannot be confirmed from the page.
+- **Submission attempt vs. confirmed storage:** When `fetch()` resolves with an opaque response, it only confirms the browser attempted to transmit the request — **not** that Apps Script accepted, validated, or saved the row. The frontend logs this limitation via `console.log` (it does not display the old neutral storage notice in the greeting UI).
 - **Monitoring:** Check the `Submissions` tab and Apps Script **Executions** log during testing to confirm rows are actually saved and inspect safe rejection codes (e.g. `malformed_json`, `invalid_latitude`, `config_error`).
 
 ## Privacy, Access Control & Abuse Considerations
@@ -150,7 +162,7 @@ The frontend intentionally does **not** query third-party IP lookup APIs. When c
 
 ## Browser APIs & Networking Concepts Used
 
-- **Geolocation API (`navigator.geolocation.getCurrentPosition`)** — One-time coordinates via the browser's native permission prompt (requires HTTPS or `http://localhost`).
+- **Geolocation API (`navigator.geolocation.watchPosition` / `clearWatch`)** — Collects successive readings via the browser's native permission prompt for up to 20 seconds, selects the lowest-accuracy-radius valid fix (stopping early at `<= 100 m`), and always clears the watcher (requires HTTPS or `http://localhost`).
 - **Fetch API + `AbortController` + `no-cors`** — Asynchronous `text/plain` simple `POST` with request timeout, `credentials: "omit"`, and explicit opaque-response handling.
 - **Safe DOM APIs (`textContent`, `createDocumentFragment`, `createElement`)** — Prevents XSS/HTML injection when rendering visitor names containing special characters or markup.
 - **Browser Metadata APIs** — `navigator.userAgent`, `navigator.userAgentData?.platform` / `navigator.platform`, `navigator.language`, `window.screen`, and `Intl.DateTimeFormat().resolvedOptions().timeZone` (strictly limited to the disclosed scope).
@@ -162,12 +174,12 @@ The frontend intentionally does **not** query third-party IP lookup APIs. When c
    ```bash
    node google-apps-script/test_code_gs.mjs
    ```
-   Verifies valid payloads, 12-column row structure, plain-text formatting, formula-injection neutralization, rejected invalid names/coordinates/categories/extra fields/malformed JSON, refused `doGet()`, placeholder ID handling, and PII-free error logs.
+   Verifies valid payloads, 14-column row structure (matching `Code.gs`: Submission ID, Server Received Timestamp, Visitor Name, Location Status, Latitude, Longitude, Location Accuracy (m), Client Location Timestamp, User Agent, Platform, Language, Screen Resolution, Timezone, Device Category), `submissionId` upsert, schema mismatch protection, plain-text formatting, formula-injection neutralization, rejected invalid names/coordinates/categories/extra fields/malformed JSON/impossible dates, refused `doGet()`, placeholder ID handling, and PII-free error logs.
 2. **Local frontend preview:**
    Serve this directory locally (e.g., `npx serve .` or Python's `http.server`) and open `http://localhost:<port>` with `receivingEndpoint: ""` and `debugMockMode: true` to inspect the payload safely in DevTools Console without sending any network request.
 3. **Manual browser checks:**
    - Empty / whitespace-only / >60-char name rejected with zero prompts and zero requests.
    - Special characters (`<script>alert(1)</script> & "O'Brien" 🎄`) rendered literally and safely.
    - Permission granted with empty endpoint — zero network requests, local mock payload logged (if `debugMockMode: true`).
-   - Permission denied / timeout / unavailable — zero network requests, no fabricated coordinates, no repeat prompts, personalised greeting visible.
+   - Permission denied / timeout / unavailable — greeting remains locked, a failure submission with blank location fields is attempted (when an endpoint is configured), and the Retry panel is shown with troubleshooting steps.
    - Mobile and desktop viewports — card, disclosure text, lights, and snowfall stay responsive.

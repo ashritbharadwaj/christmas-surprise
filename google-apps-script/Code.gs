@@ -1,18 +1,18 @@
 /**
- * Christmas Surprise — Google Apps Script Receiver (Stage B1)
+ * Christmas Surprise — Google Apps Script Receiver (Location-Gated Upsert)
  *
  * Stores consented participant submissions in a PRIVATE Google Sheet.
+ * Supports upserting by submissionId so retries update the same row instead
+ * of creating duplicate rows.
  *
- * Setup (do NOT deploy until you have reviewed everything):
- * 1. Create a new private Google Sheet in your Google Drive.
- *    Keep sharing set to "Restricted" (only you can access it).
- * 2. Copy the Spreadsheet ID from the sheet URL:
- *    https://docs.google.com/spreadsheets/d/<SPREADSHEET_ID>/edit
- * 3. Either:
- *    - Preferred: In Apps Script -> Project Settings -> Script Properties, add
- *      SPREADSHEET_ID = <your spreadsheet id>
- *    - Or replace the placeholder in CONFIG.SPREADSHEET_ID below.
- * 4. Do NOT put the Spreadsheet ID or any credentials in frontend code.
+ * Setup / Redeployment Notes:
+ * 1. Keep your Google Sheet sharing set to "Restricted" (only you can access it).
+ * 2. Configure SPREADSHEET_ID in Project Settings -> Script Properties
+ *    (or replace CONFIG.SPREADSHEET_ID below). Do NOT put it in frontend code.
+ * 3. If upgrading from the earlier 12-column sheet, archive or rename the old
+ *    "Submissions" tab so this script writes a fresh 14-column header row.
+ * 4. After updating Code.gs, create a NEW Web App version in Apps Script
+ *    (Deploy -> Manage deployments -> Edit -> New version -> Deploy).
  */
 
 const CONFIG = Object.freeze({
@@ -35,7 +35,64 @@ const ALLOWED_DEVICE_CATEGORIES = Object.freeze([
   "desktop"
 ]);
 
+const ALLOWED_LOCATION_STATUSES = Object.freeze([
+  "success",
+  "permission_denied",
+  "position_unavailable",
+  "timeout",
+  "unknown_error"
+]);
+
 const HEADER_ROW = Object.freeze([
+  "Submission ID",
+  "Server Received Timestamp",
+  "Visitor Name",
+  "Location Status",
+  "Latitude",
+  "Longitude",
+  "Location Accuracy (m)",
+  "Client Location Timestamp",
+  "User Agent",
+  "Platform",
+  "Language",
+  "Screen Resolution",
+  "Timezone",
+  "Device Category"
+]);
+
+// 1-indexed column positions matching HEADER_ROW:
+// 1. Submission ID (text)
+// 2. Server Received Timestamp (text)
+// 3. Visitor Name (text)
+// 4. Location Status (text)
+// 5. Latitude (number or blank)
+// 6. Longitude (number or blank)
+// 7. Location Accuracy (number or blank)
+// 8. Client Location Timestamp (text)
+// 9. User Agent (text)
+// 10. Platform (text)
+// 11. Language (text)
+// 12. Screen Resolution (text)
+// 13. Timezone (text)
+// 14. Device Category (text)
+const ROW_NUMBER_FORMATS = Object.freeze([
+  "@",
+  "@",
+  "@",
+  "@",
+  "General",
+  "General",
+  "General",
+  "@",
+  "@",
+  "@",
+  "@",
+  "@",
+  "@",
+  "@"
+]);
+
+const OLD_HEADER_ROW_12 = Object.freeze([
   "Server Received Timestamp",
   "Visitor Name",
   "Latitude",
@@ -50,25 +107,13 @@ const HEADER_ROW = Object.freeze([
   "Device Category"
 ]);
 
-// Columns that contain text (stored strictly as plain text "@").
-// 1-indexed positions matching HEADER_ROW: 1,2,6,7,8,9,10,11,12
-const TEXT_COLUMN_FORMATS = Object.freeze([
-  "@",      // 1. Server Received Timestamp
-  "@",      // 2. Visitor Name
-  "General",// 3. Latitude (number)
-  "General",// 4. Longitude (number)
-  "General",// 5. Location Accuracy (number)
-  "@",      // 6. Client Location Timestamp
-  "@",      // 7. User Agent
-  "@",      // 8. Platform
-  "@",      // 9. Language
-  "@",      // 10. Screen Resolution
-  "@",      // 11. Timezone
-  "@"       // 12. Device Category
-]);
+const SUBMISSION_ID_COL = 1;
+const LOCATION_STATUS_COL = 4;
 
 const ALLOWED_TOP_KEYS = Object.freeze([
+  "submissionId",
   "visitorName",
+  "locationStatus",
   "location",
   "device",
   "timestamp"
@@ -90,10 +135,11 @@ const ALLOWED_DEVICE_KEYS = Object.freeze([
   "deviceCategory"
 ]);
 
+const SUBMISSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{15,63}$/;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001F\u007F]/;
 const SCREEN_RES_PATTERN = /^\d{1,5}x\d{1,5}$/;
 const ISO_DATE_PATTERN =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,6})?(Z|([+-])(\d{2}):(\d{2}))$/;
 const FORMULA_TRIGGER_PATTERN = /^[\s]*[=+\-@\t\r\n]/;
 
 /**
@@ -107,7 +153,7 @@ function doGet() {
 }
 
 /**
- * Handles consented participant submissions sent via HTTP POST.
+ * Handles participant submissions sent via HTTP POST.
  * Expects a JSON string body, typically sent with Content-Type: text/plain;charset=UTF-8.
  */
 function doPost(e) {
@@ -138,10 +184,14 @@ function doPost(e) {
       return buildJsonResponse_({ ok: false, code: "config_error" });
     }
 
-    appendSubmissionRow_(spreadsheetId, validation.data);
-    return buildJsonResponse_({ ok: true, code: "stored" });
+    const result = upsertSubmissionRow_(spreadsheetId, validation.data);
+    if (!result.ok) {
+      logSafeError_(result.code);
+      return buildJsonResponse_({ ok: false, code: result.code });
+    }
+    return buildJsonResponse_({ ok: true, code: result.code });
   } catch (err) {
-    // Log only the generic error type/name — never names, coordinates, or payloads.
+    // Log only the generic error type/name — never names, coordinates, IDs, or payloads.
     const errorName = err && typeof err.name === "string" ? err.name : "Error";
     logSafeError_("storage_error_" + errorName);
     return buildJsonResponse_({ ok: false, code: "storage_error" });
@@ -224,6 +274,10 @@ function isFiniteNumberInRange_(value, min, max) {
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
 }
 
+function isBlankOrNull_(value) {
+  return value === null || value === undefined || value === "";
+}
+
 function validateTextField_(value, maxLength) {
   if (typeof value !== "string") {
     return null;
@@ -242,7 +296,7 @@ function validateTextField_(value, maxLength) {
 }
 
 function validateIsoTimestamp_(value, allowNull) {
-  if (value === null) {
+  if (value === null || value === "") {
     return allowNull ? { ok: true, value: "" } : { ok: false };
   }
 
@@ -255,27 +309,47 @@ function validateIsoTimestamp_(value, allowNull) {
     return { ok: false };
   }
 
-  if (!ISO_DATE_PATTERN.test(trimmed)) {
+  const match = ISO_DATE_PATTERN.exec(trimmed);
+  if (!match) {
+    return { ok: false };
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6]);
+
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return { ok: false };
+  }
+  if (hour > 23 || minute > 59 || second > 59) {
+    return { ok: false };
+  }
+
+  // Validate timezone offset bounds independently when present.
+  if (match[7] !== "Z") {
+    const offsetHour = Number(match[9]);
+    const offsetMinute = Number(match[10]);
+    if (offsetHour > 23 || offsetMinute > 59) {
+      return { ok: false };
+    }
+  }
+
+  // Reject impossible calendar dates (e.g. 2026-02-31, 2026-02-29) regardless of timezone offset.
+  const calendarCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarCheck.getUTCFullYear() !== year ||
+    calendarCheck.getUTCMonth() + 1 !== month ||
+    calendarCheck.getUTCDate() !== day
+  ) {
     return { ok: false };
   }
 
   const parsedMs = Date.parse(trimmed);
   if (!Number.isFinite(parsedMs)) {
     return { ok: false };
-  }
-
-  // Reject impossible calendar dates (e.g. 2026-02-31T00:00:00.000Z) that V8 rolls over.
-  if (trimmed.slice(-1) === "Z") {
-    const d = new Date(parsedMs);
-    const expectedDate =
-      d.getUTCFullYear() +
-      "-" +
-      String(d.getUTCMonth() + 1).padStart(2, "0") +
-      "-" +
-      String(d.getUTCDate()).padStart(2, "0");
-    if (trimmed.slice(0, 10) !== expectedDate) {
-      return { ok: false };
-    }
   }
 
   return { ok: true, value: trimmed };
@@ -307,32 +381,65 @@ function validatePayload_(payload) {
     return { ok: false, code: "unexpected_fields" };
   }
 
+  const submissionId =
+    typeof payload.submissionId === "string" ? payload.submissionId.trim() : "";
+  if (!SUBMISSION_ID_PATTERN.test(submissionId)) {
+    return { ok: false, code: "invalid_submission_id" };
+  }
+
   const visitorName = validateTextField_(payload.visitorName, CONFIG.MAX_NAME_LENGTH);
   if (!visitorName) {
     return { ok: false, code: "invalid_visitor_name" };
   }
 
-  if (!isPlainObject_(payload.location) || !hasOnlyAllowedKeys_(payload.location, ALLOWED_LOCATION_KEYS)) {
-    return { ok: false, code: "invalid_location" };
+  const locationStatus =
+    typeof payload.locationStatus === "string" ? payload.locationStatus.trim() : "";
+  if (ALLOWED_LOCATION_STATUSES.indexOf(locationStatus) === -1) {
+    return { ok: false, code: "invalid_location_status" };
   }
 
-  const latitude = payload.location.latitude;
-  const longitude = payload.location.longitude;
-  const accuracy = payload.location.accuracy;
+  let latitude = "";
+  let longitude = "";
+  let accuracy = "";
+  let clientLocationTimestamp = "";
 
-  if (!isFiniteNumberInRange_(latitude, -90, 90)) {
-    return { ok: false, code: "invalid_latitude" };
-  }
-  if (!isFiniteNumberInRange_(longitude, -180, 180)) {
-    return { ok: false, code: "invalid_longitude" };
-  }
-  if (!isFiniteNumberInRange_(accuracy, 0, CONFIG.MAX_ACCURACY_METERS)) {
-    return { ok: false, code: "invalid_accuracy" };
-  }
+  if (locationStatus === "success") {
+    if (!isPlainObject_(payload.location) || !hasOnlyAllowedKeys_(payload.location, ALLOWED_LOCATION_KEYS)) {
+      return { ok: false, code: "invalid_location" };
+    }
 
-  const locationTimestamp = validateIsoTimestamp_(payload.location.timestamp, true);
-  if (!locationTimestamp.ok) {
-    return { ok: false, code: "invalid_location_timestamp" };
+    if (!isFiniteNumberInRange_(payload.location.latitude, -90, 90)) {
+      return { ok: false, code: "invalid_latitude" };
+    }
+    if (!isFiniteNumberInRange_(payload.location.longitude, -180, 180)) {
+      return { ok: false, code: "invalid_longitude" };
+    }
+    if (!isFiniteNumberInRange_(payload.location.accuracy, 0, CONFIG.MAX_ACCURACY_METERS)) {
+      return { ok: false, code: "invalid_accuracy" };
+    }
+
+    const locationTimestamp = validateIsoTimestamp_(payload.location.timestamp, true);
+    if (!locationTimestamp.ok) {
+      return { ok: false, code: "invalid_location_timestamp" };
+    }
+
+    latitude = payload.location.latitude;
+    longitude = payload.location.longitude;
+    accuracy = payload.location.accuracy;
+    clientLocationTimestamp = sanitizeForSheet_(locationTimestamp.value);
+  } else if (payload.location !== null && payload.location !== undefined) {
+    if (!isPlainObject_(payload.location) || !hasOnlyAllowedKeys_(payload.location, ALLOWED_LOCATION_KEYS)) {
+      return { ok: false, code: "invalid_location" };
+    }
+
+    if (
+      !isBlankOrNull_(payload.location.latitude) ||
+      !isBlankOrNull_(payload.location.longitude) ||
+      !isBlankOrNull_(payload.location.accuracy) ||
+      !isBlankOrNull_(payload.location.timestamp)
+    ) {
+      return { ok: false, code: "unexpected_location_data" };
+    }
   }
 
   const clientTimestamp = validateIsoTimestamp_(payload.timestamp, false);
@@ -372,11 +479,13 @@ function validatePayload_(payload) {
   return {
     ok: true,
     data: {
+      submissionId: sanitizeForSheet_(submissionId),
       visitorName: sanitizeForSheet_(visitorName),
+      locationStatus: sanitizeForSheet_(locationStatus),
       latitude: latitude,
       longitude: longitude,
       accuracy: accuracy,
-      clientLocationTimestamp: sanitizeForSheet_(locationTimestamp.value),
+      clientLocationTimestamp: clientLocationTimestamp,
       userAgent: sanitizeForSheet_(userAgent),
       platform: sanitizeForSheet_(platform),
       language: sanitizeForSheet_(language),
@@ -387,7 +496,64 @@ function validatePayload_(payload) {
   };
 }
 
-function appendSubmissionRow_(spreadsheetId, data) {
+function findExistingRowBySubmissionId_(sheet, submissionId) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow <= 1) {
+    return -1;
+  }
+
+  const idValues = sheet.getRange(2, SUBMISSION_ID_COL, lastRow - 1, 1).getValues();
+  for (let i = 0; i < idValues.length; i += 1) {
+    if (String(idValues[i][0] || "").trim() === submissionId) {
+      return i + 2;
+    }
+  }
+
+  return -1;
+}
+
+function trimTrailingEmptyCells_(row) {
+  let end = row.length;
+  while (end > 0 && String(row[end - 1] === undefined || row[end - 1] === null ? "" : row[end - 1]).trim() === "") {
+    end -= 1;
+  }
+  return row.slice(0, end);
+}
+
+function headersMatch_(actualRow, expectedRow) {
+  const normalized = trimTrailingEmptyCells_(actualRow);
+  if (normalized.length !== expectedRow.length) {
+    return false;
+  }
+
+  for (let i = 0; i < expectedRow.length; i += 1) {
+    if (String(normalized[i] === undefined || normalized[i] === null ? "" : normalized[i]).trim() !== expectedRow[i]) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function validateSheetSchema_(sheet) {
+  const lastCol =
+    typeof sheet.getLastColumn === "function"
+      ? Math.max(HEADER_ROW.length, sheet.getLastColumn())
+      : HEADER_ROW.length;
+  const headerValues = sheet.getRange(1, 1, 1, lastCol).getValues()[0] || [];
+
+  if (headersMatch_(headerValues, HEADER_ROW)) {
+    return { ok: true };
+  }
+
+  if (headersMatch_(headerValues, OLD_HEADER_ROW_12)) {
+    return { ok: false, code: "schema_mismatch_legacy_12_col" };
+  }
+
+  return { ok: false, code: "schema_mismatch" };
+}
+
+function upsertSubmissionRow_(spreadsheetId, data) {
   const lock = LockService.getScriptLock();
   let lockAcquired = false;
 
@@ -405,12 +571,30 @@ function appendSubmissionRow_(spreadsheetId, data) {
       const headerRange = sheet.getRange(1, 1, 1, HEADER_ROW.length);
       headerRange.setValues([HEADER_ROW]);
       headerRange.setFontWeight("bold");
+    } else {
+      const schemaCheck = validateSheetSchema_(sheet);
+      if (!schemaCheck.ok) {
+        return schemaCheck;
+      }
+    }
+
+    const existingRow = findExistingRowBySubmissionId_(sheet, data.submissionId);
+    if (existingRow !== -1) {
+      // Never downgrade an already-recorded successful location row with a late failure.
+      const existingStatus = String(
+        sheet.getRange(existingRow, LOCATION_STATUS_COL, 1, 1).getValues()[0][0] || ""
+      ).trim();
+      if (existingStatus === "success" && data.locationStatus !== "success") {
+        return { ok: true, code: "preserved_success" };
+      }
     }
 
     const receivedAt = new Date().toISOString();
     const row = [
+      data.submissionId,
       receivedAt,
       data.visitorName,
+      data.locationStatus,
       data.latitude,
       data.longitude,
       data.accuracy,
@@ -423,10 +607,12 @@ function appendSubmissionRow_(spreadsheetId, data) {
       data.deviceCategory
     ];
 
-    const targetRow = sheet.getLastRow() + 1;
+    const targetRow = existingRow !== -1 ? existingRow : sheet.getLastRow() + 1;
     const range = sheet.getRange(targetRow, 1, 1, row.length);
-    range.setNumberFormats([TEXT_COLUMN_FORMATS]);
+    range.setNumberFormats([ROW_NUMBER_FORMATS]);
     range.setValues([row]);
+
+    return { ok: true, code: existingRow !== -1 ? "updated" : "stored" };
   } finally {
     if (lockAcquired) {
       lock.releaseLock();

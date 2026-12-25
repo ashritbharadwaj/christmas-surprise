@@ -71,25 +71,33 @@
         </form>
       </div>
 
-      <!-- Step 2: Brief transparent explanation & native Geolocation prompt -->
+      <!-- Step 2: Brief transparent explanation, native Geolocation prompt & retry panel -->
       <div id="location-view" class="view" hidden>
-        <div class="badge" aria-hidden="true">✨ Preparing Your Surprise</div>
-        <h1 class="title">Almost There!</h1>
-        <p class="disclosure">
+        <div id="location-badge" class="badge" aria-hidden="true">✨ Preparing Your Surprise</div>
+        <h1 id="location-heading" class="title">Almost There!</h1>
+        <!-- <p id="location-disclosure" class="disclosure">
           Your friend has requested your location and basic browser information as part of this Christmas surprise.
         </p>
-        <p class="disclosure-details">
-          If you allow location access, your name, location (coordinates, accuracy, timestamp), and basic browser info (user agent, platform, language, screen resolution, timezone, device category) will be sent via HTTPS to your friend's configured endpoint and stored in a private Google Sheet. If you deny permission or location fails, nothing is sent.
-        </p>
-        <div class="status-row">
+        <p id="location-disclosure-details" class="disclosure-details">
+          If you continue, your name, basic browser info (user agent, platform, language, screen resolution, timezone, device category), and location status will be sent via HTTPS to your friend's configured endpoint and stored in a private Google Sheet. If location access succeeds, your coordinates, accuracy, and timestamp are also included; if it is denied or fails, those location fields are left blank.
+        </p> -->
+        <div id="location-status-row" class="status-row">
           <span class="spinner" aria-hidden="true"></span>
           <span id="location-status" class="status-text" role="status">
             Waiting for browser permission…
           </span>
         </div>
+
+        <div id="location-retry-panel" class="retry-panel" hidden>
+          <p id="location-retry-message" class="retry-message" role="alert"></p>
+          <div id="location-retry-steps" class="retry-steps"></div>
+          <button id="retry-btn" type="button" class="primary-btn retry-btn">
+            Retry
+          </button>
+        </div>
       </div>
 
-      <!-- Step 3: Personalised Christmas greeting (shown regardless of permission outcome) -->
+      <!-- Step 3: Personalised Christmas greeting (shown only after valid location acquisition) -->
       <div id="greeting-view" class="view greeting-view" hidden>
         <div class="ornament-wrap" aria-hidden="true">
           <svg class="tree-svg" viewBox="0 0 120 120" width="92" height="92" role="presentation">
